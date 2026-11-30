@@ -6,7 +6,7 @@ pydantic==2.13.5
 pydantic-settings==2.15.0
 python-multipart==0.0.32
 sqlalchemy==2.1.1
-osmnx==2.1.1
+osmnx==2.2.0
 networkx==3.6.1
 numpy==2.4.6
 argon2-cffi==25.1.0
