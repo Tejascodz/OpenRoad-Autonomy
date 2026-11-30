@@ -5,7 +5,7 @@ uvicorn[standard]==0.54.0
 pydantic==2.13.5
 pydantic-settings==2.15.0
 python-multipart==0.0.32
-sqlalchemy==2.1.1
+sqlalchemy==2.1.9
 osmnx==2.1.1
 networkx==3.6.1
 numpy==2.4.6
