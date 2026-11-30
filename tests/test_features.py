@@ -42,7 +42,7 @@ def test_geocode_filters_to_geofence_and_sanitises(monkeypatch):
         return Resp()
 
     monkeypatch.setattr(geocode.requests, "get", fake_get)
-    monkeypatch.setattr(geocode, "_last_call", 0.0)
+    monkeypatch.setattr(geocode, "_next_slot", 0.0)
     geocode._cache.clear()
     out = geocode.search("Maje\x00stic\n  station")
     assert [o["short"] for o in out] == ["Majestic"]

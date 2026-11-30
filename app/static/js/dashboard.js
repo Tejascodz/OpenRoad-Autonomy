@@ -119,7 +119,7 @@ function drawArea(area) {
         radius: area.radius_m, color: '#818cf8', weight: 1.5, opacity: 0.6, fill: true, fillOpacity: 0.03,
         dashArray: '6 8', interactive: false,
     }).addTo(S.map);
-    S.areaCircle.bindTooltip(`Operating area · ${fmt(area.radius_m / 1000, 1)} km radius (loaded road map)`, { sticky: true });
+    S.areaCircle.bindTooltip(el('span', `Operating area · ${fmt(area.radius_m / 1000, 1)} km radius (loaded road map)`), { sticky: true });
 }
 
 function fitTo(coords) {
@@ -470,7 +470,7 @@ function renderFleet(snap) {
         if (!b.marker) {
             b.marker = L.marker([r.lat, r.lon], { icon: botIcon(r, S.selected === r.id), zIndexOffset: 1000, keyboard: false }).addTo(S.map);
             b.marker.on('click', () => selectRobot(r.id, false));
-            b.marker.bindTooltip(r.id, { direction: 'top', offset: [0, -14] });
+            b.marker.bindTooltip(el('span', r.id), { direction: 'top', offset: [0, -14] });
             b.iconKey = iconKey;
         } else {
             b.marker.setLatLng([r.lat, r.lon]);
@@ -478,7 +478,7 @@ function renderFleet(snap) {
         }
         if (!b.base && Array.isArray(r.home)) {
             b.base = L.marker(r.home, { icon: baseIcon(r.id), keyboard: false, interactive: true }).addTo(S.map);
-            b.base.bindTooltip(`Base of ${r.id}`);
+            b.base.bindTooltip(el('span', `Base of ${r.id}`));
         }
         if (r.route_version !== b.version) syncRoute(r);
         else drawRobotRoute(r);

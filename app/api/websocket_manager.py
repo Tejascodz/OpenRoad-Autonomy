@@ -8,9 +8,12 @@ from dataclasses import dataclass
 from typing import Dict, Optional
 
 from fastapi import WebSocket
+from starlette.concurrency import run_in_threadpool
 from starlette.websockets import WebSocketState
 
 from ..config import logger, settings
+
+REVALIDATE_EVERY_S = 5  # how often live sockets re-check that their session is still valid
 
 
 @dataclass
@@ -19,6 +22,7 @@ class _Conn:
     ip: str
     username: str
     expires_at: float
+    token: str = ""
 
 
 class ConnectionManager:
@@ -29,12 +33,27 @@ class ConnectionManager:
     def count_for_ip(self, ip: str) -> int:
         return sum(1 for c in self._conns.values() if c.ip == ip)
 
-    async def register(self, ws: WebSocket, ip: str, username: str, expires_at: float) -> bool:
+    async def register(self, ws: WebSocket, ip: str, username: str, expires_at: float, token: str = "") -> bool:
         async with self._lock:
             if len(self._conns) >= settings.WS_MAX_CONNECTIONS or self.count_for_ip(ip) >= settings.WS_MAX_CONNECTIONS_PER_IP:
                 return False
-            self._conns[id(ws)] = _Conn(ws, ip, username, expires_at)
+            self._conns[id(ws)] = _Conn(ws, ip, username, expires_at, token)
             return True
+
+    async def revalidate(self) -> None:
+        """Close sockets whose session was revoked, logged out, disabled or deleted since they connected."""
+        from ..security.deps import load_principal
+
+        for key, c in list(self._conns.items()):
+            if not c.token:
+                continue
+            if await run_in_threadpool(load_principal, c.token, True) is None:
+                self._conns.pop(key, None)
+                if c.ws.client_state == WebSocketState.CONNECTED:
+                    try:
+                        await c.ws.close(code=4401)
+                    except Exception as exc:
+                        logger.debug("close failed: %s", type(exc).__name__)
 
     async def unregister(self, ws: WebSocket) -> None:
         async with self._lock:
@@ -86,8 +105,12 @@ class FleetBroadcaster:
                 pass
 
     async def _loop(self) -> None:
+        tick = 0
         while True:
             try:
+                tick += 1
+                if self.manager.size and tick % REVALIDATE_EVERY_S == 0:
+                    await self.manager.revalidate()
                 if self.manager.size:
                     await self.manager.broadcast({"type": "fleet", "data": self.fleet.snapshot(), "ts": time.time()})
                 await asyncio.sleep(1.0)

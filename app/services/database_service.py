@@ -4,11 +4,11 @@ from __future__ import annotations
 import os
 import stat
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Any, Dict, Iterator, List, Optional
 
-from sqlalchemy import create_engine, event, func, inspect, select, text
+from sqlalchemy import create_engine, delete, event, func, inspect, select, text, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
@@ -17,9 +17,12 @@ from ..config import logger, settings
 from ..models.base import Base
 from ..models.delivery import Delivery, DeliveryStatus, as_utc, utcnow
 from ..models.robot import RobotRecord
-from ..models.user import AuditLog, Role, User
+from ..models.user import AuditLog, RevokedToken, Role, User
 
 MAX_PATH_POINTS = 20_000
+
+
+_FINAL_STATUSES = frozenset({DeliveryStatus.COMPLETED, DeliveryStatus.FAILED, DeliveryStatus.CANCELLED})
 
 
 class DatabaseService:
@@ -102,8 +105,8 @@ class DatabaseService:
     def update_delivery_status(self, delivery_id: int, status: DeliveryStatus) -> None:
         with self.session() as s:
             d = s.get(Delivery, delivery_id)
-            if not d:
-                return
+            if not d or d.status in _FINAL_STATUSES:
+                return  # finished deliveries never change again (e.g. a late update after a cancel)
             d.status = status
             now = utcnow()
             if status == DeliveryStatus.IN_TRANSIT and d.started_at is None:
@@ -228,15 +231,24 @@ class DatabaseService:
             s.delete(u)
             return True
 
-    def register_failed_login(self, user_id: int) -> User:
+    def register_failed_login(self, user_id: int) -> None:
+        """Atomic increment, so parallel wrong-password requests cannot undercount."""
         with self.session() as s:
-            u = s.get(User, user_id)
-            u.failed_logins += 1
-            if u.failed_logins >= settings.LOGIN_MAX_FAILURES:
-                u.locked_until = utcnow() + timedelta(minutes=settings.LOGIN_LOCKOUT_MIN)
-                u.failed_logins = 0
-            s.flush()
-            return u
+            n = s.execute(update(User).where(User.id == user_id)
+                          .values(failed_logins=User.failed_logins + 1).returning(User.failed_logins)).scalar()
+            if n is not None and n >= settings.LOGIN_MAX_FAILURES:
+                s.execute(update(User).where(User.id == user_id).values(
+                    failed_logins=0, locked_until=utcnow() + timedelta(minutes=settings.LOGIN_LOCKOUT_MIN)))
+
+    def revoke_token(self, jti: str, expires_at: datetime) -> None:
+        with self.session() as s:
+            s.execute(delete(RevokedToken).where(RevokedToken.expires_at < utcnow()))  # housekeeping
+            if s.get(RevokedToken, jti) is None:
+                s.add(RevokedToken(jti=jti, expires_at=expires_at))
+
+    def is_token_revoked(self, jti: str) -> bool:
+        with self.session() as s:
+            return s.get(RevokedToken, jti) is not None
 
     def register_login(self, user_id: int, new_hash: str | None = None) -> None:
         with self.session() as s:

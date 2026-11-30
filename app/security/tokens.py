@@ -59,4 +59,6 @@ def csrf_for(jti: str) -> str:
 
 
 def csrf_valid(jti: str, supplied: str | None) -> bool:
-    return bool(supplied) and hmac.compare_digest(csrf_for(jti), supplied)
+    if not supplied or not supplied.isascii():
+        return False
+    return hmac.compare_digest(csrf_for(jti), supplied)

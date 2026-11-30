@@ -24,6 +24,7 @@ CSP = "; ".join([
     "form-action 'self'",
 ])
 # Swagger UI (dev only) needs its CDN bundle + an inline bootstrap script.
+DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc"})  # exact match: no "/docsX" loophole
 DOCS_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
             "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://fastapi.tiangolo.com; "
             "frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
@@ -54,7 +55,7 @@ class SecurityHeadersMiddleware:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         path: str = scope.get("path", "")
-        is_docs = path.startswith(("/docs", "/redoc"))
+        is_docs = path in DOCS_PATHS
         csp = DOCS_CSP if is_docs else CSP + ("; upgrade-insecure-requests" if settings.is_production else "")
 
         async def send_wrapper(message: Message) -> None:

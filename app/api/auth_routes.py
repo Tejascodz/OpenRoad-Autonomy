@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
@@ -47,7 +48,7 @@ def _authenticate(username: str, password: str, ip: str):
     if user and user.locked_until and as_utc(user.locked_until) > utcnow():
         verify_password(None, password)
         db.audit("auth.login", actor=username, ip=ip, success=False, detail={"reason": "locked"})
-        raise HTTPException(status.HTTP_423_LOCKED, "Account temporarily locked. Try again later.")
+        raise _BAD_LOGIN  # same answer as a wrong password, so attackers can't tell which accounts exist
     ok = verify_password(user.password_hash if user else None, password)
     if not user or not ok or not user.is_active:
         if user and not ok:
@@ -90,6 +91,8 @@ async def token(request: Request, form: OAuth2PasswordRequestForm = Depends()):
 
 @router.post("/logout")
 async def logout(request: Request, response: Response, p: Principal = Depends(current_principal)):
+    exp = datetime.fromtimestamp(float(p.claims["exp"]), tz=timezone.utc)
+    await run_in_threadpool(get_db().revoke_token, str(p.claims["jti"]), exp)
     response.delete_cookie(ACCESS_COOKIE, path="/", secure=settings.COOKIE_SECURE, httponly=True, samesite="strict")
     response.delete_cookie(CSRF_COOKIE, path="/", secure=settings.COOKIE_SECURE, samesite="strict")
     await run_in_threadpool(get_db().audit, "auth.logout", actor=p.username, ip=client_ip(request))

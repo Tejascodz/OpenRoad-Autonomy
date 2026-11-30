@@ -277,7 +277,7 @@ class Fleet:
                 raise MissionError(f"unknown robot {robot_id}")
             candidates = [r]
         else:
-            candidates = [r for r in self.robots.values() if r.available]
+            candidates = [r for r in list(self.robots.values()) if r.available]  # snapshot: runs in a worker thread
         if not candidates:
             raise MissionError("no robot is available right now - all are busy or stopped")
         options, reasons = [], []
@@ -300,7 +300,7 @@ class Fleet:
     async def assign(self, robot: Robot, delivery_id: int, pickup: LatLon, dropoff: LatLon, legs: List[Leg],
                      algorithm: str, profile: str) -> None:
         async with self._lock:
-            if robot.id not in self.robots or not robot.available:
+            if self.robots.get(robot.id) is not robot or not robot.available:  # removed meanwhile, or busy
                 raise MissionError(f"{robot.id} just became busy - please try again")
             robot.battery.stats.charging = False
             robot.mission = Mission(delivery_id, pickup, dropoff, list(legs), algorithm, profile)

@@ -72,7 +72,7 @@ def test_lockout_after_repeated_failures(client):
         client.post("/api/v1/auth/login", json={"username": "locktest", "password": "bad-password-000"})
     limiter.clear()
     r = client.post("/api/v1/auth/login", json={"username": "locktest", "password": "L0ck-Test-Pass-99!"})
-    assert r.status_code == 423  # locked even with the right password
+    assert r.status_code == 401  # locked even with the right password (same answer as a wrong one)
     u = db.get_user_by_name("locktest")
     db.update_user(u.id, failed_logins=0, locked_until=None)
 
@@ -384,3 +384,66 @@ def test_admin_can_add_and_remove_robots(client):
     assert client.post("/api/v1/admin/robots", json={"name": "<b>x</b>"}, headers=h).status_code == 422
     assert client.delete(f"/api/v1/admin/robots/{rid}", headers=h).status_code == 200
     assert rid not in [x["id"] for x in client.get("/api/v1/fleet").json()["robots"]]
+
+
+# ----------------------------------------------------------------- hardening regressions
+def test_logout_kills_the_token_itself(client):
+    client.cookies.clear()
+    tok = client.post("/api/v1/auth/token", data={"username": "operator", "password": PASSWORDS["operator"]}).json()["access_token"]
+    h = {"Authorization": f"Bearer {tok}"}
+    assert client.get("/api/v1/auth/me", headers=h).status_code == 200
+    assert client.post("/api/v1/auth/logout", headers=h).status_code == 200
+    assert client.get("/api/v1/auth/me", headers=h).status_code == 401  # a copied token is dead too
+
+
+def test_non_ascii_csrf_header_is_a_clean_rejection():
+    from app.security.tokens import csrf_valid
+    assert csrf_valid("some-jti", "é") is False
+    assert csrf_valid("some-jti", None) is False
+
+
+def test_token_older_than_the_account_is_rejected(client):
+    from app.security.deps import load_principal
+    db = get_db()
+    u = db.get_user_by_name("viewer")
+    tok, _ = create_access_token(u.id, u.role.value, u.token_version)
+    assert load_principal(tok, False) is not None
+    original = u.created_at
+    with db.session() as s:  # simulate: the id now belongs to a newer account
+        from app.models.user import User
+        s.get(User, u.id).created_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    try:
+        assert load_principal(tok, False) is None
+    finally:
+        with db.session() as s:
+            from app.models.user import User
+            s.get(User, u.id).created_at = original
+
+
+def test_finished_delivery_status_never_changes():
+    from app.models.delivery import DeliveryStatus
+    db = get_db()
+    d = db.create_delivery(12.97, 77.59, 12.98, 77.60, [(12.97, 77.59), (12.98, 77.60)], 1500, 5)
+    db.update_delivery_status(d["id"], DeliveryStatus.CANCELLED)
+    db.update_delivery_status(d["id"], DeliveryStatus.PICKUP)  # late update after a cancel
+    assert db.get_delivery(d["id"])["status"] == "cancelled"
+
+
+def test_dev_mode_refuses_to_listen_on_the_network():
+    from app.config import Settings
+    with pytest.raises(ValueError, match="expose a development server"):
+        Settings(ENVIRONMENT="development", HOST="0.0.0.0", _env_file=None)
+    assert Settings(ENVIRONMENT="development", HOST="127.0.0.1", _env_file=None).HOST == "127.0.0.1"
+
+
+def test_place_search_answers_busy_instead_of_queueing(monkeypatch):
+    from app.services import geocode
+    geocode._cache.clear()
+    monkeypatch.setattr(geocode, "_next_slot", time.monotonic() + 60)  # queue already full
+    with pytest.raises(geocode.GeocodeBusy):
+        geocode.search("Majestic station")
+
+
+def test_docs_csp_matches_exact_paths_only():
+    from app.security.middleware import DOCS_PATHS
+    assert "/docs" in DOCS_PATHS and "/docsX" not in DOCS_PATHS

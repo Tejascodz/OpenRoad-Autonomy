@@ -17,6 +17,7 @@ import jwt
 from fastapi import Depends, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
 
+from ..models.delivery import as_utc
 from ..models.user import Role, User
 from ..services.database_service import get_db
 from .tokens import ACCESS_COOKIE, CSRF_HEADER, csrf_valid, decode_access_token
@@ -57,9 +58,15 @@ def load_principal(token: str, via_cookie: bool) -> Optional[Principal]:
         user_id = int(claims["sub"])
     except (jwt.PyJWTError, ValueError, KeyError):
         return None
-    user = get_db().get_user(user_id)
+    db = get_db()
+    user = db.get_user(user_id)
     if user is None or not user.is_active or user.token_version != claims.get("tv"):
         return None
+    created = as_utc(user.created_at)
+    if created is not None and float(claims["iat"]) < created.timestamp() - 1:
+        return None  # token belongs to an older account that had the same id
+    if db.is_token_revoked(str(claims["jti"])):
+        return None  # ended with logout
     return Principal(user, claims, via_cookie)
 
 

@@ -12,6 +12,7 @@ services:
       ENVIRONMENT: production
       COOKIE_SECURE: "true"
       HOST: 0.0.0.0
+      FORWARDED_ALLOW_IPS: "*"   # safe here: port 8000 is not published, only nginx (which sets X-Forwarded-For) reaches it
       LOG_DIR: /tmp/logs   # container logs go to stdout (docker compose logs); file copy on tmpfs
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-robot}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-robotdb}
     expose:

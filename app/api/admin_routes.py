@@ -1,6 +1,8 @@
 """Administrator-only endpoints: user management and audit log."""
 from __future__ import annotations
 
+import threading
+
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
@@ -45,6 +47,17 @@ def _check_password(pw: str, username: str) -> None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Password " + "; ".join(problems))
 
 
+_ADMIN_LOCK = threading.Lock()  # serialises "is this the last admin?" check + change (no race to zero admins)
+_LAST_ADMIN = object()
+
+
+def _guarded(user_id: int, new_role: Optional[Role], deactivate: bool, action):
+    with _ADMIN_LOCK:
+        if _would_remove_last_admin(user_id, new_role, deactivate):
+            return _LAST_ADMIN
+        return action()
+
+
 def _would_remove_last_admin(user_id: int, new_role: Optional[Role], deactivate: bool) -> bool:
     db = get_db()
     u = db.get_user(user_id)
@@ -83,9 +96,10 @@ async def update_user(body: UpdateUser, request: Request, user_id: int = UserId,
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Nothing to update")
     if user_id == p.user.id and ("role" in fields or fields.get("is_active") is False):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot change your own role or disable yourself")
-    if await run_in_threadpool(_would_remove_last_admin, user_id, fields.get("role"), fields.get("is_active") is False):
+    u = await run_in_threadpool(_guarded, user_id, fields.get("role"), fields.get("is_active") is False,
+                                lambda: db.update_user(user_id, **fields))
+    if u is _LAST_ADMIN:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cannot remove the last active admin")
-    u = await run_in_threadpool(lambda: db.update_user(user_id, **fields))
     if not u:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
     await run_in_threadpool(db.audit, "admin.user_update", actor=p.username, target=u.username,
@@ -137,9 +151,8 @@ async def delete_user(request: Request, user_id: int = UserId, p: Principal = De
     u = await run_in_threadpool(db.get_user, user_id)
     if not u:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
-    if await run_in_threadpool(_would_remove_last_admin, user_id, None, True):
+    if await run_in_threadpool(_guarded, user_id, None, True, lambda: db.delete_user(user_id)) is _LAST_ADMIN:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cannot remove the last active admin")
-    await run_in_threadpool(db.delete_user, user_id)
     await run_in_threadpool(db.audit, "admin.user_delete", actor=p.username, target=u.username, ip=client_ip(request))
     return {"success": True}
 

@@ -49,8 +49,9 @@ def main() -> None:
         env = ask("Environment - type development or production", values.get("ENVIRONMENT", "development")).lower()
         if env not in ("development", "production"):
             print("  please type exactly: development  or  production  (or just press Enter)")
+    values["ENVIRONMENT"] = env
     values["DEBUG"] = "false"
-    values["COOKIE_SECURE"] = "true" if values["ENVIRONMENT"] == "production" else values.get("COOKIE_SECURE", "false")
+    values["COOKIE_SECURE"] = "true" if env == "production" else values.get("COOKIE_SECURE", "false")
     values.setdefault("BOOTSTRAP_ADMIN_PASSWORD", "")
 
     # Rewrite using the template order; keep unknown keys at the end.

@@ -134,8 +134,11 @@ class Settings(BaseSettings):
                                  "(run: python scripts/setup_env.py)")
             if not self.COOKIE_SECURE:
                 raise ValueError("COOKIE_SECURE must be true in production (serve over HTTPS)")
-        elif len(key) < 32:
-            # Dev / test convenience on a fresh machine: ephemeral key, sessions reset on restart.
+        elif self.HOST.strip().lower() not in {"127.0.0.1", "localhost", "::1"}:
+            raise ValueError(f"HOST={self.HOST} would expose a development server to the network. Keep HOST=127.0.0.1, "
+                             "or run with ENVIRONMENT=production (SECRET_KEY, HTTPS, COOKIE_SECURE=true)")
+        if self.ENVIRONMENT != "production" and len(key) < 32:
+            # Dev / test convenience: ephemeral key, sessions reset on restart.
             self.SECRET_KEY = SecretStr(secrets.token_urlsafe(48))
             self._ephemeral_secret = True
         return self

@@ -25,6 +25,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=4).status==200 else 1)"
 
 # Single worker on purpose: the fleet simulation lives in this process.
-# Proxy headers are trusted only because the port is reachable solely via the nginx container.
+# Proxy headers (client IP for rate limits) are trusted only from FORWARDED_ALLOW_IPS.
+# Default 127.0.0.1 = trust nobody else; docker-compose widens it because only nginx can reach this port.
+ENV FORWARDED_ALLOW_IPS=127.0.0.1
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", \
-     "--proxy-headers", "--forwarded-allow-ips", "*", "--no-server-header", "--ws-max-size", "65536"]
+     "--proxy-headers", "--no-server-header", "--ws-max-size", "65536"]

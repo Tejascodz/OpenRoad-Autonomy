@@ -17,7 +17,7 @@ from ..security.rate_limit import RateLimit, client_ip, limiter
 from ..security.tokens import ACCESS_COOKIE
 from ..services.database_service import get_db
 from ..services.fleet import MissionError
-from ..services.geocode import GeocodeUnavailable, clean_query
+from ..services.geocode import GeocodeBusy, GeocodeUnavailable, clean_query
 from ..services.geocode import search as geocode_search
 from ..services.map_service import MapDataUnavailable
 from ..services.planning import ALGORITHMS, PROFILES, NoRouteError
@@ -128,12 +128,13 @@ async def start_delivery(req: RouteRequest, request: Request, p: Principal = Dep
         delivery_leg.eta_s / 60.0, algorithm=req.algorithm, profile=req.profile,
         energy_kwh=delivery_leg.energy_kwh, created_by=p.user.id, robot_id=robot.id)
     did = rec["id"]
+    # status first, then hand the job to the robot: a cancel arriving right after can't be overwritten
+    await run_in_threadpool(db.update_delivery_status, did, DeliveryStatus.PICKUP)
     try:
         await fleet.assign(robot, did, a, b, legs, req.algorithm, req.profile)
     except MissionError as exc:
         await run_in_threadpool(db.update_delivery_status, did, DeliveryStatus.FAILED)
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
-    await run_in_threadpool(db.update_delivery_status, did, DeliveryStatus.PICKUP)
     await run_in_threadpool(db.audit, "delivery.start", actor=p.username, target=str(did), ip=client_ip(request),
                             detail={"robot": robot.id, "algorithm": req.algorithm, "profile": req.profile})
     approach = legs[0] if legs[0].kind == "to_pickup" else None
@@ -285,6 +286,9 @@ def geocode(q: str = Query(..., min_length=3, max_length=120), p: Principal = De
         return []
     try:
         results = geocode_search(clean_query(q))
+    except GeocodeBusy:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Place search is busy, try again in a moment",
+                            headers={"Retry-After": "2"})
     except GeocodeUnavailable:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Place search is unavailable right now")
     ms = get_map_service()
@@ -321,7 +325,7 @@ async def websocket_endpoint(websocket: WebSocket):
         await websocket.close(code=4401)
         return
     await websocket.accept()
-    if not await manager.register(websocket, ip, principal.username, float(principal.claims["exp"])):
+    if not await manager.register(websocket, ip, principal.username, float(principal.claims["exp"]), token):
         await websocket.close(code=1013)  # try again later
         return
     try:
