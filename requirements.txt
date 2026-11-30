@@ -10,6 +10,6 @@ osmnx==2.1.1
 networkx==3.6.1
 numpy==2.4.6
 argon2-cffi==25.1.0
-pyjwt==2.15.0
+pyjwt==2.15.1
 requests==2.34.2
 certifi==2026.11.20
