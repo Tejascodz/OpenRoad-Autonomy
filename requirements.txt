@@ -1,7 +1,7 @@
 # Runtime dependencies (pinned, audited with pip-audit on 2026-09-28).
 # Install: pip install -r requirements.txt
 fastapi==0.165.0
-uvicorn[standard]==0.54.0
+uvicorn[standard]==0.55.0
 pydantic==2.14.4
 pydantic-settings==2.16.3
 python-multipart==0.0.34
